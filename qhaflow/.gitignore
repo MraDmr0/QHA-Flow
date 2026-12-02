@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.venv/
+
+# qhaflow runs (keep inputs and configs, not calculations)
+.qhaflow/
+01_relax/
+02_volumes/
+03_temperatures/
+*.out
+tmp/
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
