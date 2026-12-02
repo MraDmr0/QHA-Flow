@@ -58,7 +58,7 @@ With `antithetic: true` (default), configurations are generated in +u and −u p
 2. cellconstructor reads it, symmetrises it and applies `ForcePositiveDefinite`;
 3. `sscha.Ensemble.generate` produces the configurations.
 
-qhaflow only takes the displacements relative to cellconstructor's reference structure and applies them to its own equilibrium structure. `antithetic`, `classical`, `seed` and `imaginary` only affect the `native` backend.
+qhaflow only takes the displacements relative to cellconstructor's reference structure and applies them to its own equilibrium structure. `classical`, `seed` and `imaginary` only affect the `native` backend.
 
 ## Averages and errors
 

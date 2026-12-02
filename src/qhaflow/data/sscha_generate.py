@@ -15,12 +15,12 @@ import sscha.Ensemble
 
 
 def main():
-    prefix, temperature, n_configs, out = sys.argv[1], float(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+    prefix, temperature, n_configs, out, antithetic = sys.argv[1], float(sys.argv[2]), int(sys.argv[3]), sys.argv[4], bool(sys.argv[5])
     dyn = cellconstructor.Phonons.Phonons(prefix, nqirr=1)
     dyn.Symmetrize()
     dyn.ForcePositiveDefinite()
     ens = sscha.Ensemble.Ensemble(dyn, temperature)
-    ens.generate(n_configs)
+    ens.generate(n_configs,evenodd=antithetic)
     ref = dyn.structure.coords
     u = np.array([s.coords - ref for s in ens.structures])
     np.save(out, u)

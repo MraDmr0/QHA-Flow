@@ -618,7 +618,7 @@ class Ensemble(Stage):
                     else:
                         u, info = sscha_displacements(
                             pdir / "dynmat_gamma_from_phonopy.dat", edir / "sscha",
-                            sp["temperature"], cfg.n_configs,
+                            sp["temperature"], cfg.n_configs, antithetic=cfg.antithetic,
                             env_setup=ctx.cfg.environment(cfg.sscha_environment))
                     np.save(ufile, u)
                     write_ensemble_info(edir / "ensemble_info.json", info, u, temperature=sp["temperature"],
