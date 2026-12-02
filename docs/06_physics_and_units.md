@@ -62,7 +62,7 @@ qhaflow only takes the displacements relative to cellconstructor's reference str
 
 ## Averages and errors
 
-For each ensemble, the mean of the observable and its standard error are reported, component by component.
+For each ensemble, the mean of the observable and its bootsrap standard error are reported, component by component.
 
 - With antithetic sampling, the independent samples are the **pair means** ((O(+u) + O(−u))/2): the standard error is computed on these, not on single configurations, which are correlated in pairs.
 - Without antithetic sampling, the error is std/√N over the configurations.

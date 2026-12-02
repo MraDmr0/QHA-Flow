@@ -1,7 +1,6 @@
 LICENSE
 README.md
 pyproject.toml
-src/qhaflow/AverageZFSTensor.py
 src/qhaflow/__init__.py
 src/qhaflow/cli.py
 src/qhaflow/config.py

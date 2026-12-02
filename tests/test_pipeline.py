@@ -436,12 +436,18 @@ import copy, numpy as np
 class Ensemble:
     def __init__(self, dyn, T):
         self.dyn = dyn
-    def generate(self, n):
+    def generate(self, n, evenodd=True):
         rng = np.random.default_rng(0)
+        shape = self.dyn.structure.coords.shape
+        if evenodd:     # pairs as the two halves of the ensemble
+            d = 0.01 * rng.standard_normal((n // 2,) + shape)
+            d = np.concatenate([d, -d])
+        else:
+            d = 0.01 * rng.standard_normal((n,) + shape)
         self.structures = []
-        for _ in range(n):
+        for di in d:
             s = copy.deepcopy(self.dyn.structure)
-            s.coords = s.coords + 0.01 * rng.standard_normal(s.coords.shape)
+            s.coords = s.coords + di
             self.structures.append(s)
 """,
 }
@@ -484,6 +490,7 @@ def test_separate_environments(tmp_path):
         if "pw.x" in run_sh else "export OBS_ENV=on" in run_sh
     summ = json.loads((tmp_path / "p/03_temperatures/observable_etot_summary.json").read_text())
     assert summ["results"][0]["all"]["n_configs"] == 6
+    assert summ["results"][0]["all"]["pairing"] == "halves"     # evenodd pairs recognised
     # the driver script gets its environment
     from qhaflow import slurm
     cfg = load_config(cfgfile)
@@ -560,3 +567,67 @@ def test_keep_in_outdir_rejects_parent_paths(tmp_path):
     cfgfile = make_project(tmp_path, extra={"qe": {"keep_in_outdir": ["../x.xml"]}})
     with pytest.raises(ValueError, match="keep_in_outdir"):
         load_config(cfgfile)
+
+
+
+def test_group_samples_pairings():
+    from qhaflow.observables import group_samples
+    rng = np.random.default_rng(0)
+    u = rng.standard_normal((3, 5, 3))
+    vals = np.arange(6.0)
+    cons = np.stack([u, -u], axis=1).reshape(6, 5, 3)
+    g, p = group_samples(vals, cons)
+    assert p == "consecutive" and g.shape == (3, 2) and (g[:, 0] == [0, 2, 4]).all()
+    g, p = group_samples(vals, np.concatenate([u, -u]))
+    assert p == "halves" and (g[:, 1] == [3, 4, 5]).all()
+    g, p = group_samples(vals, rng.standard_normal((6, 5, 3)))
+    assert p == "none" and g.shape == (6, 1)
+    g, p = group_samples(vals, None)
+    assert p == "none"
+
+
+def test_bootstrap_d_e_errors():
+    """Bootstrap errors on D agree with linear error propagation when the
+    fluctuations are small; pairs are resampled together."""
+    from qhaflow.observables import d_e_from_tensor, mean_tensor_de
+    rng = np.random.default_rng(1)
+    t0 = np.diag([-1000.0, -1000.0, 2000.0]) + np.diag([10.0, -10.0, 0.0])   # D = 3000, E = 10
+    m = 400
+    odd = rng.standard_normal((m, 3, 3)) * 20.0
+    even = rng.standard_normal((m, 3, 3)) * 5.0
+    odd = 0.5 * (odd + odd.transpose(0, 2, 1))
+    even = 0.5 * (even + even.transpose(0, 2, 1))
+    groups = np.stack([t0 + even + odd, t0 + even - odd], axis=1)           # (m, 2, 3, 3)
+    res = d_e_from_tensor(groups, n_bootstrap=2000, rng=np.random.default_rng(2))
+    D, E, _, _ = mean_tensor_de(groups.mean(axis=(0, 1)))
+    assert res["D"] == pytest.approx(D) and res["E"] == pytest.approx(E)
+    assert abs(res["D"] - 3000) < 5 and abs(res["E"] - 10) < 5
+    # linear propagation: D = 1.5 * traceless zz of the pair means
+    pm = groups.mean(axis=1)
+    zz = pm[:, 2, 2] - np.trace(pm, axis1=1, axis2=2) / 3
+    lin = 1.5 * zz.std(ddof=1) / np.sqrt(m)
+    assert res["D_err"] == pytest.approx(lin, rel=0.15)
+    # the odd part cancels in pairs: resampling single configurations would be much larger
+    single = d_e_from_tensor(groups.reshape(2 * m, 1, 3, 3), n_bootstrap=2000,
+                             rng=np.random.default_rng(3))
+    assert single["D_err"] > 2 * res["D_err"]
+    assert "D_err" not in d_e_from_tensor(groups, n_bootstrap=0)
+
+
+def test_tensor_observable_in_pipeline(tmp_path):
+    from qhaflow.config import load_config
+    from qhaflow.engine import Engine
+    cmd = ("E=$(grep '^!' pw.out | tail -1 | awk '{print $5}'); "
+           "awk -v e=$E 'BEGIN{printf \"%.10f 0 0\\n0 %.10f 0\\n0 0 1\\n\", e, 2*e}' > zfs.dat")
+    extra = {"temperatures": {"values": [300.0]}, "qha": {"pressures": [0.0]},
+             "ensemble": {"n_configs": 6, "n_ensembles": 2},
+             "observable": {"name": "zfs", "commands": [cmd], "parser": "loadtxt:zfs.dat",
+                            "tensor_3x3": True, "n_bootstrap": 300}}
+    cfgfile = make_project(tmp_path, extra=extra)
+    assert Engine(load_config(cfgfile), verbose=False).run() == "finished"
+    summ = json.loads((tmp_path / "03_temperatures/observable_zfs_summary.json").read_text())
+    r = summ["results"][0]
+    for res in r["ensembles"] + [r["all"]]:
+        de = res["D_E_of_mean_tensor"]
+        assert res["pairing"] == "consecutive" and de["D_err"] > 0 and de["n_bootstrap"] == 300
+    assert r["all"]["n_independent"] == 6

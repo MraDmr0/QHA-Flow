@@ -18,7 +18,7 @@ It was written to compute temperature-dependent properties of point defects (e.g
 - **Robust to failures.** Failed tasks are resubmitted automatically. Interrupted relaxations restart from their last geometry. A failed observable does not redo a converged SCF. A rejected `sbatch` consumes no retries.
 - **Automatic quality checks.** The workflow stops on imaginary modes, on acoustic modes that are not ~0 at Γ, on an E(V) minimum at the edge of the grid, and when V(T) gets too close to the edges of the volume grid.
 - **Quantum or classical harmonic sampling.**
-  - A native numpy sampler with antithetic (±u) pairs; standard errors are computed on pair means. It is validated against phonopy's thermal displacements.
+  - A native numpy sampler with antithetic (±u) pairs; bootstrap standard errors are computed on pair means. It is validated against phonopy's thermal displacements.
   - An optional python-sscha backend.
 - **Clean pw.x I/O.**
   - Namelist values are kept verbatim.
@@ -79,7 +79,7 @@ slurm:
       setup: "source ~/miniconda3/bin/activate && conda activate phonopy"
 ```
 
-Results end up in `03_temperatures/observable_<name>_summary.json`: mean and standard error for each (T, P), plus D and E for a 3×3 tensor.
+Results end up in `03_temperatures/observable_<name>_summary.json`: mean and bootstrap standard error for each (T, P), plus D and E for a 3×3 tensor.
 
 ## Project layout
 
