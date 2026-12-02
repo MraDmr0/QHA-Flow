@@ -12,7 +12,7 @@
 ```bash
 conda create -n phonopy python=3.11
 conda activate phonopy
-git clone [<repository-url>](https://github.com/MraDmr0/QHA-Flow.git) qhaflow      # or: tar -xzf qhaflow.tar.gz
+git clone https://github.com/MraDmr0/QHA-Flow.git qhaflow      # or: tar -xzf qhaflow.tar.gz
 pip install -e ./qhaflow
 qhaflow stages                          # check: lists the stages
 ```
