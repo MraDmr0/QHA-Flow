@@ -32,7 +32,7 @@ It was written to compute temperature-dependent properties of point defects (e.g
 ## Installation
 
 ```bash
-git clone <repository-url> qhaflow
+git clone https://github.com/MraDmr0/QHA-Flow.git qhaflow
 cd qhaflow
 pip install -e .              # numpy, ase, phonopy, pyyaml, matplotlib
 pip install -e ".[sscha]"     # optional: python-sscha backend
