@@ -1,0 +1,128 @@
+# NV- center in a 512-site diamond supercell (511 atoms): the same procedure
+# as the original GPAW example, with Quantum ESPRESSO on Leonardo.
+# Values marked TODO depend on your QE build / allocation.
+
+project:
+  input: 00_input/pw.in
+
+# Named environments (shell lines). phonopy, sscha/cellconstructor and pyzfs
+# conflict with each other, so each lives in its own conda env.
+environments:
+  phonopy: |                      # qhaflow itself (driver jobs): phonopy, ase, ...
+    source ~/miniconda3/bin/activate
+    conda activate phonopy
+  sscha: |                        # python-sscha + cellconstructor
+    source ~/miniconda3/bin/activate
+    conda activate sscha
+  pyzfs: |                        # pyzfs; runs after pw.x, MPI module still loaded
+    source ~/miniconda3/bin/activate
+    conda activate pyzfs
+
+qe:
+  # 4 MPI ranks = 4 GPUs per node on boost_usr_prod
+  command: "mpirun -np 1 pw.x -nk 1 -nd 1 -in pw.in > pw.out"
+  outdir: ./tmp
+  cleanup_outdir: true
+  keep_in_outdir: ["*.xml"]   
+  overrides:
+    all:
+      control: {verbosity: low}
+      electrons: {conv_thr: 1.0d-8}
+    vc_relax:
+      control: {forc_conv_thr: 1.0d-3, etot_conv_thr: 1.0d-4}
+      cell: {press_conv_thr: 0.1}     # cell_dofree from 00_input (xyz)
+    volumes_relax:
+      control: {forc_conv_thr: 1.0d-3}        # 2.6e-4 eV/A; the GPAW example used fmax = 2e-4 eV/A
+    temperatures_relax:
+      control: {forc_conv_thr: 1.0d-3}
+
+vc_relax:
+  enabled: true
+
+volumes:
+  min: 0.95
+  max: 1.09
+  step: 0.03
+
+phonons:
+  supercell_matrix: [1, 1, 1]     # the input is already the supercell
+  displacement: 0.0106            # 0.02 bohr, as in BuildPhonons.py
+  mesh: [1, 1, 1]                 # Gamma of the supercell, as `phonopy --mesh 1 1 1`
+  t_min: 0.0
+  t_max: 2000.0
+  t_step: 62.5
+  cutoff_frequency: 1.0
+  fail_on_imaginary: true
+
+qha:
+  eos: birch_murnaghan
+  t_max: 1000.0
+  pressures: [0.0]
+  edge_margin: 0.1
+  thin_number: 3
+
+temperatures:
+  values: [0.0]
+
+ensemble:
+  backend: sscha                 # 'sscha' reproduces GenerateEnsemble.py
+  n_configs: 100
+  n_ensembles: 1
+  antithetic: true
+  classical: false
+  seed: 2024
+  sscha_environment: sscha        # used only with backend: sscha
+
+observable:
+  name: zfs
+  # TODO: check the pyzfs flags for QE wavefunctions in your pyzfs version
+  # (QE must write HDF5 wavefunctions for --wfcfmt qeh5).
+  commands:
+    - "mpiexec -n 1 python -m pyzfs.run --wfcfmt qeh5 --memory high --path tmp --prefix scf --calc zfs > zfs.out"
+  environment: pyzfs              # activated in a subshell before the commands
+  parser: "pyzfs:tmp/zfs.xml"
+  keep_outdir: false              # ./tmp is removed only after pyzfs has run
+  tensor_3x3: true                # also D and E of the averaged tensor
+
+slurm:
+  executor: slurm
+  max_array_size: 500
+  max_concurrent: 100
+  max_retries: 2
+  driver_command: qhaflow
+  profiles:
+    dft:
+      directives:
+        account: iscrb_qenit
+        partition: boost_usr_prod
+        qos: normal
+        nodes: 1
+        ntasks-per-node: 1
+        cpus-per-task: 1
+        gres: "gpu:1"
+        mem: 100GB
+        time: "05:00:00"
+      setup: |
+        module purge
+        module load profile/chem-phys
+        module load fftw/3.3.10--openmpi--4.1.4--nvhpc--23.1
+        module load hdf5/1.12.2--openmpi--4.1.4--nvhpc--23.1
+        module load openblas/0.3.21--nvhpc--23.1
+        module load openmpi/4.1.4--nvhpc--23.1-cuda-11.8
+        module load nvhpc/23.1
+        module load qe/7.5-hdf5-libxc
+        module load cuda/11.8
+        export OMP_NUM_THREADS=1
+    driver:
+      environment: phonopy
+      directives:
+        account: iscrb_qenit
+        partition: lrd_all_serial
+        qos: normal
+        ntasks: 1
+        cpus-per-task: 1
+        mem: 20GB
+        time: "02:00:00"
+      setup: |
+        module purge
+  stage_profiles: {}

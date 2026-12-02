@@ -1,0 +1,119 @@
+# qhaflow configuration. Every key is optional; the values shown are the
+# defaults unless marked "example".
+
+project:
+  input: 00_input/pw.in        # full pw.x input (parameters + structure).
+                               # A relative pseudo_dir is resolved w.r.t. this file.
+
+# Named environments: shell lines (conda activate, module load, ...) used
+# where packages conflict. Referenced by name below. Example:
+environments: {}
+#  phonopy: |
+#    source ~/miniconda3/bin/activate
+#    conda activate phonopy
+#  sscha: |
+#    source ~/miniconda3/bin/activate
+#    conda activate sscha
+#  pyzfs: |
+#    source ~/miniconda3/bin/activate
+#    conda activate pyzfs
+
+qe:
+  # executed inside every task folder: must read pw.in and write pw.out
+  command: "srun pw.x -nk 1 -in pw.in > pw.out"
+  outdir: ./tmp                # per-task scratch (relative = inside the task folder)
+  cleanup_outdir: true         # remove outdir when the task succeeds
+  keep_in_outdir: []           # globs (relative to outdir) kept by the cleanup, e.g. ["*.xml"]
+  overrides:                   # namelist overrides, by 'all' or by stage name (example)
+    all:
+      control: {verbosity: low}
+    vc_relax:
+      control: {forc_conv_thr: 1.0d-4}
+      cell: {press_conv_thr: 0.1}
+    volumes_phonons:
+      electrons: {conv_thr: 1.0d-10}
+  kpoints: {}                  # e.g. {volumes_phonons: gamma, ensemble: "automatic 2 2 2 0 0 0"}
+
+vc_relax:
+  enabled: true                # false: the input structure is taken as V_DFT
+
+volumes:                       # V / V_DFT
+  min: 0.95
+  max: 1.09
+  step: 0.01
+  # scales: [0.96, 0.98, 1.00, 1.02, 1.04]   # alternative: explicit list
+
+phonons:
+  supercell_matrix: [1, 1, 1]  # [1,1,1] when the input is already a supercell
+  displacement: 0.0106         # Angstrom (0.02 bohr)
+  symprec: 1.0e-5
+  symmetrize_fc: true
+  mesh: [1, 1, 1]              # q-mesh for the thermal properties
+  t_min: 0.0
+  t_max: 2000.0
+  t_step: 62.5
+  cutoff_frequency: 1.0        # THz
+  acoustic_tolerance: 0.5      # THz
+  imaginary_tolerance: 0.1     # THz
+  fail_on_imaginary: true
+
+qha:
+  eos: birch_murnaghan         # vinet | birch_murnaghan | murnaghan
+  t_max: 1000.0
+  pressures: [0.0]             # GPa
+  edge_margin: 0.1             # V(T) must stay 10% of the grid width inside it
+  thin_number: 3
+
+temperatures:
+  values: [0.0, 300.0]         # K (example); one folder per (T, P)
+
+ensemble:
+  backend: native              # native | sscha (needs python-sscha)
+  n_configs: 100
+  n_ensembles: 1
+  antithetic: true             # +u/-u pairs; n_configs must be even
+  classical: false
+  seed: 1234
+  imaginary: error             # error | abs
+  n_translations: 3
+  sscha_environment: null      # backend sscha: environment with sscha + cellconstructor
+
+observable:
+  name: energy
+  commands: []                 # shell commands after pw.x in each configuration
+  parser: energy               # energy | pyzfs[:path] | loadtxt:file | python:mod:func
+  environment: null            # environment activated (in a subshell) before `commands`
+  keep_outdir: false
+  tensor_3x3: false
+
+slurm:
+  executor: slurm              # slurm | local (sequential, for tests/small runs)
+  max_array_size: 1000         # check `scontrol show config | grep MaxArraySize`
+  max_concurrent: 0            # %N throttle of the arrays, 0 = none
+  max_retries: 2
+  driver_command: qhaflow
+  profiles:
+    dft:
+      directives:              # example
+        account: my_account
+        partition: my_partition
+        nodes: 1
+        ntasks-per-node: 32
+        time: "04:00:00"
+      setup: |
+        module purge
+        module load quantum-espresso
+        export OMP_NUM_THREADS=1
+    driver:
+      environment: null        # e.g. phonopy: activated before `setup`
+      directives:              # example
+        account: my_account
+        partition: my_serial_partition
+        ntasks: 1
+        cpus-per-task: 1
+        mem: 16GB
+        time: "01:00:00"
+      setup: |
+        source ~/miniconda3/bin/activate
+        conda activate qhaflow
+  stage_profiles: {}           # e.g. {volumes_relax: dft_long}

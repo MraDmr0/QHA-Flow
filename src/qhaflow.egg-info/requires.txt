@@ -1,0 +1,12 @@
+numpy
+ase>=3.22
+phonopy>=2.20
+pyyaml
+matplotlib
+
+[sscha]
+python-sscha
+cellconstructor
+
+[test]
+pytest

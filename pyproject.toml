@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qhaflow"
+version = "0.1.0"
+description = "QHA with phonopy + harmonic vibrational averaging, Quantum ESPRESSO on SLURM"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "ase>=3.22",
+    "phonopy>=2.20",
+    "pyyaml",
+    "matplotlib",
+]
+
+[project.optional-dependencies]
+sscha = ["python-sscha", "cellconstructor"]
+test = ["pytest"]
+
+[project.scripts]
+qhaflow = "qhaflow.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+qhaflow = ["data/*.yaml", "data/*.py"]
