@@ -85,6 +85,8 @@ observable:
   environment: null            # environment activated (in a subshell) before `commands`
   keep_outdir: false
   tensor_3x3: false
+  n_bootstrap: 1000      # 0 = niente bootstrap
+  bootstrap_seed: 0 
 
 slurm:
   executor: slurm              # slurm | local (sequential, for tests/small runs)

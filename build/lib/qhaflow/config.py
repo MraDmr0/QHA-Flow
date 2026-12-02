@@ -109,6 +109,8 @@ class ObservableConfig:
     # name in `environments` activated (in a subshell) before `commands`
     environment: str | None = None
     tensor_3x3: bool = False          # also report D, E from a 3x3 tensor
+    n_bootstrap: int = 1000           # bootstrap resamples for the errors on D, E (0 = off)
+    bootstrap_seed: int | None = 0    # None = not reproducible
 
 
 @dataclass

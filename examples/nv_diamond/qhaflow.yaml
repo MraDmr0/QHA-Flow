@@ -83,6 +83,8 @@ observable:
   parser: "pyzfs:tmp/zfs.xml"
   keep_outdir: false              # ./tmp is removed only after pyzfs has run
   tensor_3x3: true                # also D and E of the averaged tensor
+  n_bootstrap: 1000      # 0 = niente bootstrap
+  bootstrap_seed: 0 
 
 slurm:
   executor: slurm

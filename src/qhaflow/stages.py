@@ -31,7 +31,7 @@ import numpy as np
 from . import phonons
 from .config import Config
 from .ensemble import sample_displacements, sscha_displacements, write_ensemble_info
-from .observables import average, d_e_from_tensor, get_parser, plot_convergence, write_json
+from .observables import average, d_e_from_tensor, get_parser, group_samples, plot_convergence, write_json
 from .qe import pwoutput
 from .qe.pwinput import (PWTemplate, parse_pw_input, read_structure, read_structure_with_template,
                          scale_to_volume, write_pw_input)
@@ -640,9 +640,17 @@ class Ensemble(Stage):
     def collect(self, ctx):
         obs = ctx.cfg.observable
         parse = get_parser(obs.parser)
+        rng = np.random.default_rng(obs.bootstrap_seed)
         errors, warnings, summary = [], [], []
+
+        def stats(groups, pairing):
+            res = average(groups, pairing)
+            if obs.tensor_3x3:
+                res["D_E_of_mean_tensor"] = d_e_from_tensor(groups, obs.n_bootstrap, rng)
+            return res
+
         for sp in ctx.state_points():
-            all_vals = []
+            all_groups, pairings = [], set()
             entry = {"state_point": sp["name"], "temperature": sp["temperature"],
                      "pressure": sp["pressure"], "volume": sp["volume"], "ensembles": []}
             for edir in self.ensemble_dirs(ctx, sp):
@@ -657,20 +665,31 @@ class Ensemble(Stage):
                     errors += bad
                     continue
                 vals = np.array(vals)
+                if obs.tensor_3x3 and vals[0].size != 9:
+                    errors.append(f"{edir.relative_to(ctx.root)}: tensor_3x3 needs 9 values "
+                                  f"per configuration, got {vals[0].size}")
+                    continue
                 np.save(edir / f"observable_{obs.name}.npy", vals)
-                res = average(vals, ctx.cfg.ensemble.antithetic)
-                if obs.tensor_3x3:
-                    res["D_E_of_mean_tensor"] = d_e_from_tensor(np.array(res["mean"]).reshape(3, 3))
+                ufile = edir / "displacements.npy"
+                groups, pairing = group_samples(vals, np.load(ufile) if ufile.is_file() else None)
+                if ctx.cfg.ensemble.antithetic and pairing == "none":
+                    warnings.append(f"{edir.relative_to(ctx.root)}: antithetic = true but no "
+                                    "+u/-u pairs found in displacements.npy; configurations "
+                                    "treated as independent")
+                res = stats(groups, pairing)
                 write_json(edir / f"observable_{obs.name}.json", res)
                 plot_convergence(vals, edir / f"convergence_{obs.name}.pdf",
                                  f"{obs.name}  {sp['name']}  {edir.name}")
                 entry["ensembles"].append(res)
-                all_vals.append(vals)
-            if all_vals and not errors:
-                tot = average(np.concatenate(all_vals), ctx.cfg.ensemble.antithetic)
-                if obs.tensor_3x3:
-                    tot["D_E_of_mean_tensor"] = d_e_from_tensor(np.array(tot["mean"]).reshape(3, 3))
-                entry["all"] = tot
+                all_groups.append(groups)
+                pairings.add(pairing)
+            if all_groups and not errors:
+                if len({g.shape[1] for g in all_groups}) == 1:
+                    entry["all"] = stats(np.concatenate(all_groups),
+                                         pairings.pop() if len(pairings) == 1 else "mixed")
+                else:   # pairs in some ensembles only: treat every configuration as independent
+                    flat = np.concatenate([g.reshape(-1, 1, *g.shape[2:]) for g in all_groups])
+                    entry["all"] = stats(flat, "none")
                 summary.append(entry)
         if not errors:
             write_json(ctx.temps_dir / f"observable_{obs.name}_summary.json", {"results": summary})

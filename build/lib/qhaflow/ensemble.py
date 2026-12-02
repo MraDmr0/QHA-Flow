@@ -85,7 +85,7 @@ def sample_displacements(fc: np.ndarray, masses: np.ndarray, temperature: float,
 
 
 def sscha_displacements(dynmat_file: Path, workdir: Path, temperature: float, n_configs: int,
-                        env_setup: str = ""):
+                        antithetic: bool = True, env_setup: str = ""):
     """Displacements generated with python-sscha, as in the original example.
 
     The generation runs ``data/sscha_generate.py`` in a subprocess. With
@@ -105,7 +105,7 @@ def sscha_displacements(dynmat_file: Path, workdir: Path, temperature: float, n_
     with resources.as_file(resources.files("qhaflow") / "data" / "sscha_generate.py") as f:
         shutil.copy(f, script)
     out = workdir / "displacements_sscha.npy"
-    args = f"matdyn {temperature!r} {int(n_configs)} {out.name}"
+    args = f"matdyn {temperature!r} {int(n_configs)} {out.name} {int(bool(antithetic))}"
     if env_setup:
         cmd = ["bash", "-c", f"{env_setup}\npython sscha_generate.py {args}"]
     else:

@@ -2,8 +2,9 @@ Metadata-Version: 2.4
 Name: qhaflow
 Version: 0.1.0
 Summary: QHA with phonopy + harmonic vibrational averaging, Quantum ESPRESSO on SLURM
-Requires-Python: >=3.9
+Requires-Python: >=3.10
 Description-Content-Type: text/markdown
+License-File: LICENSE
 Requires-Dist: numpy
 Requires-Dist: ase>=3.22
 Requires-Dist: phonopy>=2.20
@@ -14,174 +15,144 @@ Requires-Dist: python-sscha; extra == "sscha"
 Requires-Dist: cellconstructor; extra == "sscha"
 Provides-Extra: test
 Requires-Dist: pytest; extra == "test"
+Dynamic: license-file
 
 # qhaflow
 
-> **Documentazione completa: [docs/README.md](docs/README.md)**: avvio, concetti, riferimento del config, stage, ripartenze ed errori, fisica e unità, sviluppo.
+**Quasi-harmonic approximation and harmonic vibrational averaging with phonopy and Quantum ESPRESSO, driven through SLURM job arrays.**
 
-QHA con phonopy e media vibrazionale armonica di un'osservabile, con Quantum ESPRESSO su cluster SLURM. È la versione impacchettata della procedura di `QHA_Example` (lì con GPAW), con la stessa struttura di cartelle.
+qhaflow takes a Quantum ESPRESSO input and runs, unattended, the whole chain:
 
-## Installazione
-
-```bash
-conda create -n qhaflow python=3.11 && conda activate qhaflow
-pip install -e /path/to/qhaflow           # numpy, ase, phonopy, pyyaml, matplotlib
-pip install -e "/path/to/qhaflow[sscha]"  # solo per ensemble.backend: sscha
+```
+vc-relax ─▶ volume grid (relax) ─▶ phonons at each volume ─▶ QHA: V(T, P)
+        ─▶ relax at V(T, P) ─▶ phonons at V(T, P) ─▶ harmonic ensemble at T
+        ─▶ SCF + observable on every configuration ─▶ average ± error
 ```
 
-Il pacchetto gira nell'ambiente Python del nodo di login e dei job "driver". I job DFT richiedono solo `pw.x` (e i comandi dell'osservabile), non Python.
+It was written to compute temperature-dependent properties of point defects (e.g. the zero-field splitting of the NV⁻ center in diamond, including zero-point effects), but any observable that can be evaluated on a single configuration works.
 
-## Uso
+## Features
+
+- **One command, no babysitting.** `qhaflow run` submits each stage as SLURM job arrays plus a light *driver* job (`afterany`) that collects results and moves on. No process sits waiting for the queue.
+- **Robust to failures.** Failed tasks are resubmitted automatically. Interrupted relaxations restart from their last geometry. A failed observable does not redo a converged SCF. A rejected `sbatch` consumes no retries.
+- **Automatic quality checks.** The workflow stops on imaginary modes, on acoustic modes that are not ~0 at Γ, on an E(V) minimum at the edge of the grid, and when V(T) gets too close to the edges of the volume grid.
+- **Quantum or classical harmonic sampling.**
+  - A native numpy sampler with antithetic (±u) pairs; standard errors are computed on pair means. It is validated against phonopy's thermal displacements.
+  - An optional python-sscha backend.
+- **Clean pw.x I/O.**
+  - Namelist values are kept verbatim.
+  - Species labels, isotopic masses and `if_pos` survive into supercells.
+  - Integer keys written as floats (`nspin = 2.0`) are fixed.
+  - Per-stage namelist and k-point overrides.
+- **Separate environments.** phonopy, sscha/cellconstructor and the observable code (e.g. pyzfs) can each live in their own conda environment.
+- **Restart from anywhere.** `--from STAGE` adopts results already on disk, including outputs of plain QE runs and of earlier script-based workflows.
+- **Selective cleanup.** Wavefunctions are deleted after each task, while chosen files (e.g. `*.xml`) are kept.
+
+## Installation
+
+```bash
+git clone https://github.com/MraDmr0/QHA-Flow.git qhaflow
+cd qhaflow
+pip install -e .              # numpy, ase, phonopy, pyyaml, matplotlib
+pip install -e ".[sscha]"     # optional: python-sscha backend
+pip install -e ".[test]"      # optional: test suite
+```
+
+Python ≥ 3.10 is required. `pw.x` must be available on the compute nodes, where Python is not needed.
+
+## Quick start
 
 ```bash
 mkdir my_run && cd my_run
-qhaflow init                     # crea qhaflow.yaml e 00_input/
-cp /path/pw.in 00_input/pw.in    # input pw.x completo: parametri + struttura
-vim qhaflow.yaml                 # profili SLURM, comando pw.x, griglia, T, ...
-qhaflow run --dry-run            # prepara input e script sbatch senza sottomettere
-qhaflow run                      # parte; il resto procede da solo
+qhaflow init                      # writes qhaflow.yaml and 00_input/
+cp /path/to/pw.in 00_input/       # complete pw.x input (parameters + structure)
+$EDITOR qhaflow.yaml              # pw.x command, SLURM profiles, grid, temperatures, observable
+qhaflow run --dry-run             # writes inputs and sbatch scripts, submits nothing
+qhaflow run                       # go
 qhaflow status
 ```
 
-`qhaflow run` prepara lo stage corrente, sottomette i calcoli come job array e sottomette un job *driver* con `--dependency=afterany`. Quando gli array finiscono, il driver rilancia `qhaflow run`, che controlla gli output, raccoglie i risultati, risottomette i task falliti (al massimo `max_retries` volte; i relax ripartono dall'ultima geometria) e prosegue con lo stage successivo. Nessun processo resta in attesa della coda.
-
-Altri comandi: `run --until STAGE`, `run --retry-failed` (dopo aver corretto la causa di un fallimento), `collect STAGE` (rifà il post-processing, ad esempio con un altro parser dell'osservabile), `reset STAGE` (dimentica lo stage e i successivi; i task già finiti vengono riutilizzati), `stages`.
-
-## Ripartire da un certo stage
-
-```bash
-qhaflow run --from temperatures_relax
-```
-
-Gli stage precedenti vengono marcati `skipped` e i risultati già presenti su disco vengono *adottati*. Valgono sia quelli di qhaflow, sia i `pw.out` di QE lanciati a mano, sia i file dei vecchi script:
-
-| stage saltato | cosa viene cercato |
-|---|---|
-| `vc_relax` | `01_relax/relaxed.json`, oppure `pw.out` convergente, oppure `relaxed.out` / `pw.in` |
-| `volumes_relax` | per ogni `vol_X/Relax`: `relaxed.json`, oppure `pw.out`, oppure `relaxed.out` (formato espresso-in); più `02_volumes/eos_vol.dat` |
-| `volumes_phonons` | `vol_X/Phonons/thermal_properties.yaml` |
-| `qha` | ricalcolata da `eos_vol.dat` + `thermal_properties.yaml` (pochi secondi, e così `state_points.json` segue le temperature del config); se mancano, letta da `volume-temperature.dat` |
-
-Prima di iniziare viene controllato che lo stage di partenza abbia tutti i file che gli servono; se ne manca qualcuno, la lista viene stampata e non succede nulla. Le specie dei file esterni vengono associate a `ATOMIC_SPECIES` del tuo `00_input/pw.in` per etichetta, oppure per simbolo chimico se l'etichetta non c'è. Le masse vengono sempre dal tuo input.
-
-Basta usare `--from` una volta: le chiamate successive, anche quelle dei job driver, proseguono normalmente.
-
-## Stage e cartelle
-
-| stage | cartelle | cosa fa |
-|---|---|---|
-| `vc_relax` | `01_relax/` | vc-relax → V_DFT (`vc_relax.enabled: false` per usare l'input così com'è) |
-| `volumes_relax` | `02_volumes/vol_X/Relax` | relax a cella fissa con V = X·V_DFT; scrive `eos_vol.dat` |
-| `volumes_phonons` | `vol_X/Phonons/disp-NNN` | fononi a spostamenti finiti, FC, `thermal_properties.yaml`, controlli a Γ |
-| `qha` | `02_volumes/qha_P<P>GPa/` | PhonopyQHA, tutti i file e i pdf di `phonopy-qha`, V(T,P), `state_points.json` |
-| `temperatures_relax` | `03_temperatures/T_<T>_P_<P>/Relax` | relax a V(T,P) partendo dal volume della griglia più vicino |
-| `temperatures_phonons` | `T_.../Phonons` | costanti di forza a V(T,P) |
-| `ensemble` | `T_.../Ensemble/ensemble_K/conf_NNNN` | configurazioni armoniche, SCF + comandi dell'osservabile, medie |
-
-I risultati finali sono in `03_temperatures/observable_<name>_summary.json`, con media ed errore standard per ogni stato termodinamico (e D, E se `tensor_3x3: true`). Per ogni ensemble ci sono anche il `.npy` dei valori e il grafico di convergenza della media cumulativa.
-
-## Controlli automatici
-
-Sono i controlli che nella procedura originale si facevano guardando i file a mano.
-
-- **Fononi.** Ogni cartella `Phonons` ha `gamma_frequencies.dat` e `phonon_check.json`. Lo stage fallisce se ci sono modi immaginari sotto `-imaginary_tolerance` (a meno di `fail_on_imaginary: false`) e avvisa se i tre modi acustici non sono ≈ 0.
-- **QHA.** Lo stage fallisce se V(T) di uno stato richiesto cade entro `edge_margin` dal bordo della griglia, o se T supera il range della QHA. Avvisa per le altre temperature.
-- **Ensemble.** `ensemble_info.json` confronta lo spostamento quadratico medio campionato con quello analitico.
-
-## Note sulla fisica
-
-- **Unità.** Internamente si lavora in Å, eV, amu e THz; le forze QE (Ry/bohr) vengono convertite in lettura.
-- **Cella di riferimento.** phonopy viene usato con `primitive_matrix='P'`, così l'energia libera vibrazionale è per la cella di input, coerente con E(V). phonopy ≥ 4 usa `'auto'` di default, che per un cristallo perfetto restituirebbe valori per cella primitiva.
-- **Campionamento.** L'ensemble `native` campiona i modi a Γ della supercella con varianza ħ/(2ω)·coth(ħω/2k_BT) (oppure k_BT/ω² con `classical: true`) ed esclude le 3 traslazioni. Con `antithetic: true` le configurazioni sono a coppie ±u, e l'errore standard è calcolato sulle medie di coppia, che sono i campioni indipendenti.
-- **Backend sscha.** Il backend `sscha` riproduce `GenerateEnsemble.py` (file `dynmat_gamma_from_phonopy.dat`, porting di `matdyn.py`, e `sscha.Ensemble`). Prende solo gli spostamenti generati da sscha, applicati alla struttura di equilibrio di qhaflow.
-
-## Input pw.x
-
-- **Namelist.** I valori restano stringhe Fortran originali, senza conversioni a float. Le chiavi intere scritte come `2.0` vengono ripulite.
-- **Struttura.** È sempre scritta con `ibrav = 0`, `CELL_PARAMETERS angstrom` e `ATOMIC_POSITIONS angstrom`; `celldm`, `A`, `B`, ... vengono rimossi.
-- **Specie e vincoli.** Le etichette delle specie (es. `Fe1`/`Fe2`), le masse di `ATOMIC_SPECIES` e i flag `if_pos` vengono conservati, anche nelle supercelle.
-- **Namelist condizionali.** `&IONS` e `&CELL` sono scritti solo quando servono. `tprnfor`, `tstress`, `calculation` e `outdir` sono impostati dal pacchetto.
-- **Override.** Con `qe.overrides` (per `all` o per stage) e `qe.kpoints` (per stage) si modificano parametri e k-points.
-- **pseudo_dir.** Se relativo, viene reso assoluto rispetto al file di input.
-
-## Environment separati
-
-Se phonopy, python-sscha/cellconstructor e pyzfs sono in conflitto, ognuno può stare in un proprio environment. Gli environment si definiscono una volta sola, come blocchi di righe shell, e si richiamano per nome:
+A minimal configuration:
 
 ```yaml
-environments:
-  phonopy: |
-    source ~/miniconda3/bin/activate
-    conda activate phonopy
-  sscha: |
-    source ~/miniconda3/bin/activate
-    conda activate sscha
-  pyzfs: |
-    source ~/miniconda3/bin/activate
-    conda activate pyzfs
-
-ensemble:
-  backend: sscha
-  sscha_environment: sscha        # generazione dell'ensemble
+qe:
+  command: "srun pw.x -nk 1 -in pw.in > pw.out"
+  keep_in_outdir: ["*.xml"]
+volumes:   {min: 0.95, max: 1.09, step: 0.01}
+phonons:   {supercell_matrix: [1, 1, 1], mesh: [1, 1, 1]}
+qha:       {pressures: [0.0]}
+temperatures: {values: [0.0, 300.0]}
+ensemble:  {n_configs: 200}
 observable:
-  environment: pyzfs              # comandi dopo pw.x
+  name: zfs
+  commands: ["mpirun -np 1 pyzfs --wfcfmt qeh5 --path ./tmp/scf.save > zfs.out"]
+  parser: "pyzfs:tmp/zfs.xml"
+  tensor_3x3: true
 slurm:
   profiles:
+    dft:
+      directives: {account: my_account, partition: my_partition, nodes: 1, time: "04:00:00"}
+      setup: "module load quantum-espresso"
     driver:
-      environment: phonopy        # qhaflow stesso (job driver)
+      directives: {account: my_account, partition: my_serial_partition, ntasks: 1, time: "01:00:00"}
+      setup: "source ~/miniconda3/bin/activate && conda activate phonopy"
 ```
 
-Ogni environment viene usato in un punto preciso:
+Results end up in `03_temperatures/observable_<name>_summary.json`: mean and standard error for each (T, P), plus D and E for a 3×3 tensor.
 
-- **qhaflow e phonopy.** Girano nell'environment del job driver (`slurm.profiles.driver.environment`, eseguito prima di `setup`) e in quello da cui lanci `qhaflow` sul nodo di login.
-- **sscha/cellconstructor.** La generazione dell'ensemble è uno script standalone (`data/sscha_generate.py`, solo numpy + sscha, senza import di qhaflow), eseguito come sottoprocesso nell'environment `ensemble.sscha_environment`. Il log è in `ensemble_K/sscha/sscha_generate.log`.
-- **pyzfs, o qualunque osservabile.** I comandi `observable.commands` girano in una subshell `( ... )` dopo `pw.x`, con `observable.environment` attivato. pw.x non lo vede, e i moduli caricati dal profilo `dft` (ad esempio MPI) restano disponibili.
+## Project layout
 
-I nomi vengono controllati quando il config viene caricato: un environment non definito dà subito errore.
+```
+my_run/
+├── 00_input/pw.in
+├── 01_relax/                              vc-relax → V_DFT
+├── 02_volumes/vol_X/{Relax,Phonons}       E(V), F_vib(V, T)
+├── 02_volumes/qha_P<P>GPa/                phonopy-qha outputs and plots
+├── 03_temperatures/T_<T>_P_<P>/           relax, phonons, ensemble at V(T, P)
+└── .qhaflow/                              state, logs, generated scripts
+```
 
-## Ripresa dei task dell'ensemble
+## Commands
 
-Una configurazione è completa quando `pw.out` contiene un SCF convergente **e** esiste il marker `.qhaflow_done`, che viene scritto solo se `pw.x` e tutti i comandi dell'osservabile sono andati a buon fine. Le configurazioni complete non vengono più sottomesse, e un `run.sh` lanciato su una cartella completa esce subito.
+| command | effect |
+|---|---|
+| `qhaflow init` | write a template configuration |
+| `qhaflow run [--until S] [--from S] [--dry-run] [--retry-failed]` | advance the workflow |
+| `qhaflow status` | progress of every stage |
+| `qhaflow prepare S` / `collect S` / `reset S` | regenerate inputs / redo post-processing / forget a stage |
+| `qhaflow stages` | list the stages |
 
-Se l'SCF è convergente ma l'osservabile fallisce (ad esempio pyzfs o il suo environment), al tentativo successivo:
+## Documentation
 
-- `pw.out` non viene spostato e `pw.x` non viene rilanciato, purché l'`outdir` con i file d'onda esista ancora (viene cancellato solo dopo un successo completo);
-- vengono ripetuti solo i comandi dell'osservabile;
-- `run.sh` viene rigenerato con il config attuale, quindi una correzione a `observable` o a `environments` vale anche per le cartelle già preparate.
+Full documentation is in [`docs/`](docs/README.md):
 
-Se invece l'`outdir` non c'è più, `pw.x` viene rilanciato.
+| | |
+|---|---|
+| [Getting started](docs/01_getting_started.md) | installation, first project, commands |
+| [Concepts](docs/02_concepts.md) | stages, tasks, driver jobs, workflow state |
+| [Configuration](docs/03_configuration.md) | every key of `qhaflow.yaml` |
+| [Stages](docs/04_stages.md) | inputs, outputs and checks of each stage |
+| [Restarts and errors](docs/05_restarts_and_errors.md) | retries, `--from`, troubleshooting |
+| [Physics and units](docs/06_physics_and_units.md) | QHA, sampling, averages, units |
+| [Development](docs/07_development.md) | code structure, extensions, tests |
 
-## File da conservare nell'outdir
+`examples/nv_diamond/` contains a complete configuration for the NV⁻ center in a 511-atom diamond supercell on the Leonardo cluster.
 
-Con `qe.keep_in_outdir: ["*.xml"]`, la pulizia dell'`outdir` dopo un task riuscito conserva `scf.xml` e l'XML di pyzfs e cancella il resto (`scf.save/` con i file d'onda). Il parser legge allora `pyzfs:tmp/zfs.xml`. Dettagli in `docs/03_configurazione.md`.
-
-## Osservabile
-
-`observable.commands` viene eseguito dopo `pw.x` nella cartella di ogni configurazione, prima di cancellare `outdir`. Il parser ha queste opzioni:
-
-- `energy`: energia totale.
-- `pyzfs[:path]`: tensore D da `zfs.xml`.
-- `loadtxt:file`: legge un file scritto dai comandi.
-- `python:modulo:funzione`: una funzione propria `f(cartella) -> array`.
-
-## Test
+## Tests
 
 ```bash
-pip install -e ".[test]" && pytest -q tests/
+pytest -q tests/
 ```
 
-I test usano un finto `pw.x` (`tests/mock_pw.py`, EMT di ASE su Cu fcc) e coprono:
+The tests need neither Quantum ESPRESSO nor SLURM: a mock `pw.x` (ASE EMT, fcc Cu) and fake `sbatch`/`squeue` commands run the complete workflow end to end, including crash recovery, restarts from earlier results and environment isolation. The full suite takes about 10–15 minutes.
 
-- l'intero workflow con executor `local`, incluso un crash simulato e la risottomissione;
-- l'intero workflow attraverso `sbatch`/`squeue` finti, con array spezzati e throttling;
-- la ripartenza con `--from` da cartelle "vecchio stile" e il rifiuto se mancano file;
-- una sottomissione rifiutata da `sbatch` che non consuma tentativi;
-- l'adozione delle vecchie cartelle `T_*` (`FORCE_CONSTANTS` o forze `nv-forces.out` in bohr/Ry);
-- un osservabile che fallisce dopo un SCF convergente: viene ripetuto solo l'osservabile, l'SCF no (a meno che manchi l'outdir);
-- environment separati: sscha disponibile solo nel suo environment, osservabile nel suo, pw.x in nessuno dei due;
-- il campionatore, confrontato con gli spostamenti termici analitici di phonopy;
-- la lettura dell'input NV dell'esempio.
+## Known limitations
 
-## Esempio
+- Isotropic volume scaling only (fixed cell shape).
+- The pyzfs parser reads the `D_tensor` element of pyzfs' XML; check it against your pyzfs version.
 
-`examples/nv_diamond/` contiene l'input NV⁻ da 511 atomi dell'esempio originale e una configurazione per Leonardo. Prima di usarla vanno completati i punti `TODO`: il modulo QE GPU e i flag di pyzfs per le funzioni d'onda QE.
+See [Known limitations](docs/07_development.md#known-limitations) for details.
+
+## Requirements and credits
+
+qhaflow builds on [phonopy](https://phonopy.github.io/phonopy/), [ASE](https://wiki.fysik.dtu.dk/ase/) and [Quantum ESPRESSO](https://www.quantum-espresso.org/), and optionally [python-sscha](https://sscha.eu/) and [pyzfs](https://github.com/hema-ted/pyzfs). Please cite them when you use qhaflow.

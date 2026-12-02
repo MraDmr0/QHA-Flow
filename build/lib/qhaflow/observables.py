@@ -3,7 +3,7 @@
 Parser specifications (``observable.parser`` in the config):
 
 * ``energy``                 total energy of pw.out (eV)
-* ``pyzfs`` / ``pyzfs:path`` D tensor (3x3, MHz) from a pyzfs ``zfs.xml``
+* ``pyzfs`` / ``pyzfs:path`` D tensor (3x3) from a pyzfs ``zfs.xml``
                              (default path ``zfs.xml`` inside the config folder)
 * ``loadtxt:file``           ``numpy.loadtxt`` of a file written by your commands
 * ``python:module:function`` any function ``f(config_dir: Path) -> array-like``
@@ -51,30 +51,77 @@ def get_parser(spec: str):
     raise ValueError(f"unknown observable parser '{spec}'")
 
 
-def d_e_from_tensor(t: np.ndarray) -> dict:
-    """Axial D and rhombic E from a (traceless part of a) 3x3 ZFS tensor."""
-    t = 0.5 * (t + t.T)
-    t = t - np.trace(t) / 3 * np.eye(3)
-    w, v = np.linalg.eigh(t)
-    idx = np.argsort(np.abs(w))          # |Dxx| <= |Dyy| <= |Dzz|
-    dxx, dyy, dzz = w[idx]
-    return {"D": float(1.5 * dzz), "E": float(abs(dxx - dyy) / 2),
-            "principal_values": w[idx].tolist(), "principal_axis_z": v[:, idx[2]].tolist()}
+def group_samples(values: np.ndarray, displacements: np.ndarray | None = None):
+    """Group the configurations into independent samples.
 
+    Antithetic (+u, -u) pairs are recognised from the displacements actually
+    used, whatever generated them: consecutive pairs (native backend) or the
+    two halves of the ensemble. Without pairs (or without displacements)
+    every configuration is its own sample.
 
-def average(values: np.ndarray, antithetic: bool) -> dict:
-    """Mean and standard error. With antithetic sampling the independent
-    samples are the pair means (+u, -u), so the error is computed on those."""
+    Returns (groups, pairing) with groups of shape (M, k, *value_shape),
+    k = 2 for pairs and 1 otherwise; pairing is 'consecutive', 'halves' or 'none'.
+    """
     values = np.asarray(values, float)
     n = len(values)
-    if antithetic and n >= 4 and n % 2 == 0:
-        samples = 0.5 * (values[0::2] + values[1::2])
-    else:
-        samples = values
+    if displacements is not None and n >= 2 and n % 2 == 0 and len(displacements) == n:
+        u = np.asarray(displacements, float).reshape(n, -1)
+        tol = 1e-8 * max(np.abs(u).max(), 1e-12)
+        if np.allclose(u[1::2], -u[0::2], rtol=0, atol=tol):
+            return values.reshape(n // 2, 2, *values.shape[1:]), "consecutive"
+        if np.allclose(u[n // 2:], -u[: n // 2], rtol=0, atol=tol):
+            return np.stack([values[: n // 2], values[n // 2:]], axis=1), "halves"
+    return values.reshape(n, 1, *values.shape[1:]), "none"
+
+
+def average(groups: np.ndarray, pairing: str = "none") -> dict:
+    """Mean and standard error; the independent samples are the group means
+    (pair means for antithetic sampling)."""
+    groups = np.asarray(groups, float)
+    samples = groups.mean(axis=1)
+    m = len(samples)
     mean = samples.mean(axis=0)
-    err = samples.std(axis=0, ddof=1) / np.sqrt(len(samples)) if len(samples) > 1 else np.zeros_like(mean)
-    return {"n_configs": n, "n_independent": len(samples), "mean": np.asarray(mean).tolist(),
-            "stderr": np.asarray(err).tolist()}
+    err = samples.std(axis=0, ddof=1) / np.sqrt(m) if m > 1 else np.zeros_like(mean)
+    return {"n_configs": int(groups.shape[0] * groups.shape[1]), "n_independent": m,
+            "pairing": pairing, "mean": np.asarray(mean).tolist(), "stderr": np.asarray(err).tolist()}
+
+
+def mean_tensor_de(t: np.ndarray):
+    """D, E, principal values (sorted by |.|) and eigenvectors of the
+    symmetric, traceless part of a 3x3 tensor."""
+    t = np.asarray(t, float).reshape(3, 3)
+    t = 0.5 * (t + t.T)
+    t = t - np.trace(t) / 3.0 * np.eye(3)
+    w, v = np.linalg.eigh(t)
+    idx = np.argsort(np.abs(w))                 # |Dxx| <= |Dyy| <= |Dzz|
+    w, v = w[idx], v[:, idx]
+    return 1.5 * w[2], 0.5 * abs(w[0] - w[1]), w, v
+
+
+def d_e_from_tensor(groups: np.ndarray, n_bootstrap: int = 1000,
+                    rng: np.random.Generator | None = None) -> dict:
+    """D and E of the *mean* tensor, with bootstrap errors.
+
+    ``groups``: (M, k, 3, 3) or (M, k, 9) from :func:`group_samples`. The
+    bootstrap resamples whole groups (pairs, for antithetic sampling), which
+    keeps the +u/-u correlation inside each resampled sample.
+    """
+    g = np.asarray(groups, float)
+    g = g.reshape(g.shape[0], g.shape[1], 3, 3)
+    samples = g.mean(axis=1)                    # (M, 3, 3)
+    m = len(samples)
+    D, E, w, v = mean_tensor_de(samples.mean(axis=0))
+    out = {"D": float(D), "E": float(E), "principal_values": w.tolist(),
+           "principal_axis_z": v[:, 2].tolist()}
+    if n_bootstrap and m > 1:
+        rng = rng or np.random.default_rng()
+        boot = np.empty((n_bootstrap, 2))
+        for b in range(n_bootstrap):
+            Db, Eb, _, _ = mean_tensor_de(samples[rng.integers(0, m, size=m)].mean(axis=0))
+            boot[b] = Db, Eb
+        err = boot.std(axis=0, ddof=1)
+        out.update({"D_err": float(err[0]), "E_err": float(err[1]), "n_bootstrap": int(n_bootstrap)})
+    return out
 
 
 def plot_convergence(values: np.ndarray, path: Path, title: str) -> None:
