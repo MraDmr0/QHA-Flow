@@ -131,7 +131,6 @@ The tests need neither Quantum ESPRESSO nor SLURM: a mock `pw.x` (ASE EMT, fcc C
 
 - Isotropic volume scaling only (fixed cell shape).
 - The pyzfs parser reads the `D_tensor` element of pyzfs' XML; check it against your pyzfs version.
-- The sscha backend is tested with a stub package only.
 
 See [Known limitations](docs/07_development.md#known-limitations) for details.
 
