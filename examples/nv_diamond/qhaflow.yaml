@@ -1,6 +1,4 @@
-# NV- center in a 512-site diamond supercell (511 atoms): the same procedure
-# as the original GPAW example, with Quantum ESPRESSO on Leonardo.
-# Values marked TODO depend on your QE build / allocation.
+
 
 project:
   input: 00_input/pw.in
