@@ -147,7 +147,7 @@ The state points are all combinations of `temperatures.values` and `qha.pressure
 | `backend` | `native` | `native` (numpy, see [06_physics_and_units.md](06_physics_and_units.md)) or `sscha` |
 | `n_configs` | `100` | configurations per ensemble; must be even if `antithetic` |
 | `n_ensembles` | `1` | independent ensembles per state point |
-| `antithetic` | `true` | configurations in +u/−u pairs; `native` backend only |
+| `antithetic` | `true` | configurations in +u/−u pairs|
 | `classical` | `false` | classical instead of quantum distribution; `native` only |
 | `seed` | `1234` | random seed (`null` = not reproducible); `native` only |
 | `imaginary` | `error` | imaginary modes: `error`, or `abs` to use \|ω\|; `native` only |
