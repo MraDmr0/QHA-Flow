@@ -102,7 +102,9 @@ def calculator_from_spec(spec: dict):
 # --------------------------------------------------------------------------- #
 def _apply_constraints(atoms):
     from ase.constraints import FixCartesian
+    from ase.constraints import FixSymmetry
 
+    atoms.set_constraint(FixSymmetry(atoms))
     ifpos = atoms.arrays.get("qe_ifpos")
     if ifpos is None or np.all(ifpos == 1):
         return
