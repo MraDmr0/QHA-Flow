@@ -40,6 +40,7 @@ import os
 import sys
 import time
 import traceback
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -168,7 +169,14 @@ def run_task(d: Path, calc) -> dict:
         converged = bool(res) if isinstance(res, (bool, np.bool_)) else _max_force(atoms) <= fmax
 
     energy = float(atoms.get_potential_energy())
-    forces = atoms.get_forces(apply_constraint=False)
+    forces = atoms.get_forces()
+    try:
+        err = calc.get_forces_uncertainty(atoms)
+        if err > fmax:
+            warnings.warn(f"The MLIP force uncertainty {err} eV/A is larger than the required accuracy {fmax} eV/A")
+    except:
+        pass # no control of force unceratinty
+
     try:
         stress = atoms.get_stress(voigt=True)
     except Exception:                            # model without stress: fine for scf/relax
